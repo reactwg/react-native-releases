@@ -254,10 +254,7 @@ async function until(what, fn, {timeoutMs = 120000, everyMs = 2000} = {}) {
 
 /** Node on PATH must be the one running this, or yarn refuses on engines. */
 function nodeEnv(extra = {}) {
-  // CocoaPods dies with "Unicode Normalization not appropriate for ASCII-8BIT"
-  // without a UTF-8 locale, which a shell started outside a terminal app lacks.
-  const utf8 = /utf-?8/i.test(process.env.LC_ALL || process.env.LANG || '') ? {} : {LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8'};
-  return {...process.env, ...utf8, PATH: `${dirname(process.execPath)}:${process.env.PATH}`, ...extra};
+  return {...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH}`, ...extra};
 }
 
 async function portFree(port) {
