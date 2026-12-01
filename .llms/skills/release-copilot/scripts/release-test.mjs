@@ -22,7 +22,7 @@
 
 import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
-import {existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, openSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, openSync, renameSync} from 'node:fs';
 import {join, dirname, resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -331,8 +331,15 @@ async function iosSimulator(log) {
   const list = JSON.parse(await must('xcrun', ['simctl', 'list', '-j', 'devices', 'runtimes', 'devicetypes']));
   let udid = Object.values(list.devices).flat().find(d => d.name === SIM_NAME && d.isAvailable)?.udid;
   if (!udid) {
-    const runtime = list.runtimes.filter(r => r.platform === 'iOS' && r.isAvailable).at(-1);
-    const type = list.devicetypes.filter(t => /^iPhone \d+ Pro$/.test(t.name)).at(-1);
+    // A runtime can be device-specific (iOS 27.2 ships one only for iPhone Duo)
+    // and devicetypes is not ordered by model, so pick the newest "iPhone N Pro"
+    // from the newest runtime that actually supports one.
+    const proNumber = t => Number(/^iPhone (\d+) Pro$/.exec(t.name)?.[1] ?? NaN);
+    const candidates = list.runtimes
+      .filter(r => r.platform === 'iOS' && r.isAvailable)
+      .map(r => ({runtime: r, type: (r.supportedDeviceTypes ?? []).filter(t => proNumber(t) > 0).sort((a, b) => proNumber(a) - proNumber(b)).at(-1)}))
+      .filter(c => c.type);
+    const {runtime, type} = candidates.at(-1) ?? {};
     if (!runtime || !type) {
       throw new Error('no iOS simulator runtime or iPhone device type installed');
     }
@@ -364,7 +371,10 @@ async function androidEmulator(log) {
       throw new Error(`no ${abi} Android system image installed`);
     }
     const avdmanager = join(sdk, 'cmdline-tools', 'latest', 'bin', 'avdmanager');
-    await must('sh', ['-c', `echo no | "${avdmanager}" create avd -n ${AVD_NAME} -k "${images[0]}"`], {env});
+    // Without a device profile avdmanager makes a 320x640 mdpi screen, where
+    // RNTester's FlatList controls leave two rows of list and Maestro's
+    // scroll lands on the controls instead.
+    await must('sh', ['-c', `echo no | "${avdmanager}" create avd -n ${AVD_NAME} -k "${images[0]}" -d pixel_6`], {env});
     log(`  created the ${AVD_NAME} AVD (${images[0]})`);
   }
   const serial = `emulator-${EMULATOR_PORT}`;
@@ -483,9 +493,43 @@ async function cdp(wt, appId, device) {
   };
 }
 
+const MAESTRO = join(homedir(), '.maestro', 'bin', 'maestro');
+let maestroOutputDir;
+
+/** Every takeScreenshot/ folder under a Maestro run's output, wherever its timestamped run folder put it. */
+function screenshotFolders(dir) {
+  if (!existsSync(dir)) {
+    return [];
+  }
+  return readdirSync(dir, {withFileTypes: true}).filter(e => e.isDirectory()).flatMap(e => {
+    const path = join(dir, e.name);
+    return e.name === 'takeScreenshot' ? [path] : screenshotFolders(path);
+  });
+}
+
 async function maestro(device, flow, env, logPath) {
-  const args = ['--device', device.id, 'test', ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), join(SKILL, 'maestro', flow)];
-  const r = await run(join(homedir(), '.maestro', 'bin', 'maestro'), args, {env: {...process.env, ...(device.env ?? {})}});
+  // Maestro needs Java 17+, which the machine default may not be.
+  const jdk = await findJdk();
+  const procEnv = {...process.env, ...(jdk ? {JAVA_HOME: jdk.home} : {}), ...(device.env ?? {})};
+  // Maestro 2.13 refuses a takeScreenshot path outside the run's own
+  // <test-output-dir>/<timestamp>/<flow>/takeScreenshot/ folder. Where it has
+  // --test-output-dir, let the flow write there with a relative SHOTS and move
+  // the shots into SHOTS afterwards, where the report and `confirm` read them.
+  maestroOutputDir ??= /--test-output-dir/.test((await run(MAESTRO, ['test', '--help'], {env: procEnv})).out);
+  const outDir = `${logPath}.maestro`;
+  const relocate = maestroOutputDir && Boolean(env.SHOTS);
+  rmSync(outDir, {recursive: true, force: true});
+  const flowEnv = relocate ? {...env, SHOTS: '.'} : env;
+  const args = ['--device', device.id, 'test', ...(relocate ? ['--test-output-dir', outDir] : []), ...Object.entries(flowEnv).flatMap(([k, v]) => ['-e', `${k}=${v}`]), join(SKILL, 'maestro', flow)];
+  const r = await run(MAESTRO, args, {env: procEnv});
+  if (relocate) {
+    mkdirSync(env.SHOTS, {recursive: true});
+    for (const folder of screenshotFolders(outDir)) {
+      for (const f of readdirSync(folder)) {
+        renameSync(join(folder, f), join(env.SHOTS, f));
+      }
+    }
+  }
   writeFileSync(logPath, r.out);
   const failed = r.out.split('\n').find(l => /\.\.\. FAILED/.test(l));
   return {ok: r.ok, detail: r.ok ? `${flow} passed` : `${flow}: ${failed?.trim() ?? 'failed'} (log: ${logPath})`};
@@ -665,9 +709,11 @@ async function systemInfo(devices) {
     macOS: `${await first('sw_vers', ['-productVersion'])}`,
     Xcode: (await run('xcodebuild', ['-version'])).out.trim().split('\n').join(', '),
     Node: process.versions.node,
-    Maestro: await first(join(homedir(), '.maestro', 'bin', 'maestro'), ['--version']),
   };
   const jdk = await findJdk();
+  // Maestro needs the JDK too, and prints banners around its version.
+  const maestroOut = (await run(MAESTRO, ['--version'], {env: {...process.env, ...(jdk ? {JAVA_HOME: jdk.home} : {})}})).out;
+  info.Maestro = maestroOut.match(/^\s*(\d+\.\d+\.\d+)\s*$/m)?.[1] ?? maestroOut.trim().split('\n')[0];
   if (jdk) info.JDK = jdk.version;
   for (const d of devices) {
     if (d.platform === 'ios') {

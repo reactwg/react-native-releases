@@ -44,7 +44,12 @@ const exec = promisify(execFile);
  */
 export function childEnv(env = process.env) {
   const proxied = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
-  return proxied && env.NODE_USE_ENV_PROXY === undefined ? {...env, NODE_USE_ENV_PROXY: '1'} : env;
+  const out = proxied && env.NODE_USE_ENV_PROXY === undefined ? {...env, NODE_USE_ENV_PROXY: '1'} : env;
+  // CocoaPods dies with "Unicode Normalization not appropriate for ASCII-8BIT"
+  // without a UTF-8 locale, which a shell started outside a terminal app lacks.
+  // It failed `pod install` in both the test pass and the template check on
+  // 0.89.0-rc.4.
+  return /utf-?8/i.test(out.LC_ALL || out.LANG || '') ? out : {...out, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8'};
 }
 
 async function run(cmd, args, opts = {}) {
