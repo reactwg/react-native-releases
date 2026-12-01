@@ -124,6 +124,26 @@ export function pickChangelogPr(prs, version) {
   return (prs ?? []).find(p => p.headRefName === `changelog/v${version}`) ?? null;
 }
 
+/**
+ * The React Native commits and PRs a pick request names.
+ *
+ * Only the "Link to commit or PR to be picked" field names the pick. The
+ * Description cites related work, e.g. #1433 links a prerequisite that had
+ * already shipped and scraping the whole body matched that and reported the
+ * pick as landed when it was still only on main.
+ *
+ * Only react-native links count. #1569 linked meta/hermes#2113, which was read
+ * as react-native #2113 and reported as already on 0.88-stable.
+ */
+export function pickLinks(body) {
+  const field =
+    /###\s*Link to commit or PR to be picked\s*\n([\s\S]*?)(?=\n###|$)/i.exec(body ?? '')?.[1] ?? body ?? '';
+  const repo = 'github\\.com/(?:react|facebook)/react-native';
+  const shas = [...field.matchAll(new RegExp(`${repo}/commit/([0-9a-f]{7,40})`, 'g'))].map(m => m[1]);
+  const prs = [...field.matchAll(new RegExp(`${repo}/pull/(\\d+)`, 'g'))].map(m => Number(m[1]));
+  return {shas, prs};
+}
+
 export function liveSources() {
   return {
     kind: 'live',
@@ -412,15 +432,7 @@ export function liveSources() {
           '.body',
         ]).catch(() => '');
 
-        // Only the "Link to commit or PR to be picked" field names the pick.
-        // The Description cites related work, e.g. #1433 links a prerequisite
-        // that had already shipped and scraping the whole body matched that
-        // and reported the pick as landed when it was still only on main.
-        const field =
-          /###\s*Link to commit or PR to be picked\s*\n([\s\S]*?)(?=\n###|$)/i.exec(body)?.[1] ??
-          body;
-        const shas = [...field.matchAll(/commit\/([0-9a-f]{7,40})/g)].map(m => m[1]);
-        const prs = [...field.matchAll(/pull\/(\d+)/g)].map(m => Number(m[1]));
+        const {shas, prs} = pickLinks(body);
 
         let resolved = [];
         for (const sha of shas.slice(0, 4)) {
