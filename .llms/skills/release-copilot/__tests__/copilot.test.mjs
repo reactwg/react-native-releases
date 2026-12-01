@@ -1495,12 +1495,26 @@ test('only the pick field names the commit, not the whole issue body', async () 
     'Second part of https://github.com/react/react-native/commit/593ae0258d75ae98c42ebe786e9b449464c94a65, already picked in 0.88',
   ].join('\n');
 
-  const field = /###\s*Link to commit or PR to be picked\s*\n([\s\S]*?)(?=\n###|$)/i.exec(body)?.[1];
-  assert.ok(field, 'the pick field must be found');
-  assert.ok(!/593ae0258d75/.test(field), 'the Description commit must not be read as the pick');
-  assert.match(field, /pull\/58168/, 'the pick itself must be found');
+  const {pickLinks} = await import('../scripts/sources.mjs');
+  assert.deepEqual(pickLinks(body), {shas: [], prs: [58168]}, 'only the pick itself, not the Description commit');
   // Guard the detector this feeds, so the pair stays meaningful.
   assert.equal(breakingSurfaces([]).length, 0);
+});
+
+test('a pick request links count only when they point at react-native', async () => {
+  // #1569 asked for meta/hermes#2113. Its links were read as react-native
+  // #2113 and the pick was reported as already on 0.88-stable, then closed.
+  const {pickLinks} = await import('../scripts/sources.mjs');
+  const hermes = [
+    '### Link to commit or PR to be picked',
+    '',
+    'https://github.com/meta/hermes/pull/2113 (commit https://github.com/meta/hermes/commit/b5160a036733)',
+    '',
+    '### Description',
+  ].join('\n');
+  assert.deepEqual(pickLinks(hermes), {shas: [], prs: []});
+  const rn = '### Link to commit or PR to be picked\n\nhttps://github.com/react/react-native/pull/59754 (merged as https://github.com/facebook/react-native/commit/bfea95fb4cc68e7fc5e4528afaee9eaf7cebc167)\n';
+  assert.deepEqual(pickLinks(rn), {shas: ['bfea95fb4cc68e7fc5e4528afaee9eaf7cebc167'], prs: [59754]});
 });
 
 test('open picks are matched by title prefix, not free-text search', async () => {
