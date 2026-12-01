@@ -3524,6 +3524,30 @@ test('hermes-skip: acknowledges exactly the unreleased payload, not the version 
   assert.throws(() => hermesSkipEntry(nothing, {reason: 'x'}), /no decision is needed/);
 });
 
+test('hermes-skip: keeps a pin behind a release cut for another series, and a newer release asks again', async () => {
+  // 0.88.2: 0.88-stable pinned .0.5 while .0.6 to .0.9 were cut for 0.89 on the same line.
+  const behind = latest => hermesState({
+    series: '0.88',
+    branch: '0.88-stable',
+    proposedNext: '0.88.2',
+    hermes: {pinned: '260318099.0.5', compiler: '260318099.0.5'},
+    hermesUnreleased: {
+      branch: '260318099.0.0-stable', tag: `hermes-v${latest}`, resolved: true,
+      pinned: '260318099.0.5', latestReleased: latest, pinBehind: true, commits: [],
+    },
+  });
+  assert.equal((await evaluate(['hermesCurrent'], behind('260318099.0.9'), {})).passed, false, 'still red without a decision');
+  const e = hermesSkipEntry(behind('260318099.0.9'), {reason: '.0.6 to .0.9 were cut for 0.89', reviewedBy: 'x', today: '2026-12-01'});
+  assert.equal(e.declinedRelease, '260318099.0.9');
+  assert.equal(e.decision, 'ship 0.88.2 on 260318099.0.5, do not pin 260318099.0.9');
+  const ex = {...e, unacknowledged: []};
+  const ok = await evaluate(['hermesCurrent'], {...behind('260318099.0.9'), hermesException: ex}, {});
+  assert.equal(ok.passed, true);
+  assert.match(ok.results[0].detail, /deliberately/);
+  const newer = await evaluate(['hermesCurrent'], {...behind('260318099.0.10'), hermesException: ex}, {});
+  assert.equal(newer.passed, false, 'a decision about .0.9 says nothing about .0.10');
+});
+
 test('hermes-skip: the decision is local state, read back by the gate, and replaced not duplicated', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rc-state-'));
   const prev = process.env.RELEASE_COPILOT_STATE_DIR;

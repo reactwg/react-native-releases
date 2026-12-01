@@ -74,19 +74,22 @@ export function hermesSkipEntry(state, {reason, reviewedBy, today}) {
     throw new Error('the Hermes branch could not be compared, so there is nothing to acknowledge');
   }
   const payload = (h.commits ?? []).filter(c => !c.versionBump);
-  if (!payload.length) {
+  if (!payload.length && !h.pinBehind) {
     throw new Error(`nothing on ${h.branch} is ahead of ${h.tag}, so no decision is needed`);
   }
   if (!reason || !String(reason).trim()) {
     throw new Error('say why this release ships without those commits');
   }
   const pinned = state.hermes?.pinned;
+  const declined = [h.pinBehind && `pin ${h.latestReleased}`, payload.length && `cut ${h.inTreeVersion ?? 'Hermes'}`].filter(Boolean);
   return {
     series: state.series,
     version: state.proposedNext,
     pinned: h.tag,
     branch: h.branch,
-    decision: `ship ${state.proposedNext} on ${pinned}, do not cut ${h.inTreeVersion ?? 'Hermes'}`,
+    // Names the exact release kept out, so a newer one asks again.
+    ...(h.pinBehind ? {declinedRelease: h.latestReleased} : {}),
+    decision: `ship ${state.proposedNext} on ${pinned}, do not ${declined.join(' or ')}`,
     shipOn: `${state.proposedNext} on ${pinned}`,
     reviewedBy,
     reviewedOn: today,

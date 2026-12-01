@@ -362,15 +362,27 @@ export const gates = {
     }
     // Version bumps are plumbing for the next cut, not work awaiting release.
     const payload = h.commits.filter(c => !c.versionBump);
+    const ex = state.hermesException;
+    // Two RN series can share a Hermes line: 260318099.0.6 to .0.9 were cut for
+    // 0.89 while 0.88 stayed on .0.5. So a newer release on the line is a
+    // question for the captain, and a recorded decision naming it answers it.
+    const keptPin = h.pinBehind && ex?.declinedRelease === h.latestReleased;
     // A newer Hermes is already released and the branch does not pin it. That
     // needs a pin bump whatever the branch carries beyond it.
-    if (h.pinBehind) {
+    if (h.pinBehind && !keptPin) {
       return FAIL(
         `${state.branch} pins ${h.pinned} but ${h.latestReleased} is already released. Pin ${h.latestReleased}, or cut a new release if the ` +
-          `${payload.length} commit(s) beyond it are needed.`,
+          `${payload.length} commit(s) beyond it are needed. If ${h.latestReleased} was cut for another series and this one stays on ${h.pinned}: ` +
+          `node scripts/cli.mjs hermes-skip --series ${state.series} --reason "<why>".`,
       );
     }
     if (payload.length === 0) {
+      if (keptPin) {
+        return PASS(
+          `${state.branch} stays on ${h.pinned}, not ${h.latestReleased}, deliberately: ${ex.decision}. ` +
+            `Reviewed by ${ex.reviewedBy} on ${ex.reviewedOn}.`,
+        );
+      }
       const bumps = h.commits.length - payload.length;
       return PASS(
         `${h.tag} is current with ${h.branch}` +
@@ -382,7 +394,6 @@ export const gates = {
     // A recorded decision covering every unreleased commit. It passes, but it
     // says so loudly: the branch really is ahead and the next captain needs to
     // know that was chosen rather than missed.
-    const ex = state.hermesException;
     if (ex && ex.unacknowledged.length === 0) {
       return PASS(
         `${payload.length} commit(s) ahead of ${h.tag}, deliberately: ${ex.decision}. ` +
