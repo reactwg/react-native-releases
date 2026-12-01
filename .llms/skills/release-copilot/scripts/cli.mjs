@@ -245,7 +245,7 @@ async function main() {
     const state = await deriveState(liveSources(), {series: args.series});
     const reviewedBy = (await execFileP('gh', ['api', 'user', '--jq', '.login']).catch(() => ({stdout: ''}))).stdout.trim() || 'unknown';
     const entry = hermesSkipEntry(state, {reason: args.reason, reviewedBy, today: new Date().toISOString().slice(0, 10)});
-    console.log(`${entry.decision}. Acknowledges:`);
+    console.log(`${entry.decision}.${entry.acknowledged.length ? ' Acknowledges:' : ''}`);
     for (const a of entry.acknowledged) {
       console.log(`  ${a.sha} ${a.subject}`);
     }

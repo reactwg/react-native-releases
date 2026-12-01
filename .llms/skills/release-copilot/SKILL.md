@@ -266,7 +266,10 @@ nothing can read from outside npmjs.com. A re-land is named in the confirmation,
 since that is the last cheap moment to stop.
 
 Unreleased commits are counted from the latest Hermes release on the line, not from the
-branch's pin. A pin behind the latest release fails `hermesCurrent` on its own.
+branch's pin. A pin behind the latest release fails `hermesCurrent` on its own. Two series
+can share a line (0.89 took 260318099.0.6 to .0.9 while 0.88 stayed on .0.5). To keep the
+older pin, record it with `hermes-skip`. The decision names the release it declines, so a
+newer one asks again.
 
 **Shipping without a cut.** When the commits beyond the release can wait, record the
 decision instead of cutting:
