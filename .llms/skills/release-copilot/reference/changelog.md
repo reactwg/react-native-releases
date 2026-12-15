@@ -225,6 +225,12 @@ node scripts/fill-release-notes.mjs <version> --ref changelog/v<version>
 node scripts/fill-release-notes.mjs <version> --update-published --was changelog/v<version>@<sha> --dry-run
 ```
 
+It stops when the section still has entries with no `**Scope**:` prefix and lists them.
+0.89.1's notes went out with 14, filled from the changelog PR before it was curated, and
+the PR then landed with 8 still bare. Prefix them first. `--allow-unprefixed` writes them
+as they are, for a release that cannot wait, and `--update-published` replaces the notes
+once the prefixes land.
+
 It refuses to overwrite notes that are already on the draft and differ. It always sends
 `tag_name`. A body-only update on the 0.88.0 draft detached it from `v0.88.0`, after
 which `gh release view v0.88.0` could not find it. A draft is also not reachable through
