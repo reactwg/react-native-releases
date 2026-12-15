@@ -2219,6 +2219,25 @@ test('release notes: the NUL escape GitHub rewrites still counts as unchanged', 
   assert.equal(buildReleaseBody(section, stored).status, 'unchanged');
 });
 
+test('release notes: entries without a scope prefix are found before they reach a release', async () => {
+  const {unprefixedEntries} = await import('../scripts/fill-release-notes.mjs');
+  // 0.89.1's notes went out with 14 of these.
+  const section = [
+    '### Fixed',
+    '- **Text**: fix clipping ([a](x))',
+    '- **Prebuild:** keep symlinks ([b](x))',
+    '- Close stale packager connections when the dev server changes ([c](x))',
+    '',
+    '#### iOS specific',
+    '- Preserve Mac Catalyst framework symlinks ([d](x))',
+  ].join('\n');
+  assert.deepEqual(unprefixedEntries(section), [
+    '- Close stale packager connections when the dev server changes ([c](x))',
+    '- Preserve Mac Catalyst framework symlinks ([d](x))',
+  ]);
+  assert.deepEqual(unprefixedEntries('### Fixed\n- **Text**: fine'), []);
+});
+
 test('the github-release step fills the notes before opening the draft', async () => {
   const {phaseFor} = await import('../scripts/phases.mjs');
   const step = phaseFor('promote').steps.find(s => s.id === 'github-release');
@@ -2469,6 +2488,23 @@ test('curation: tests do not pull the prefix towards wherever the test lives', a
   const files = ['packages/react-native/Libraries/Image/Image.android.js', 'packages/react-native/Libraries/Components/TextInput/__tests__/x-test.js'];
   assert.equal(inferScope(model, 'Image and TextInput', files)?.scope ?? null, null, 'the text names TextInput, but only its test was touched');
   assert.equal(inferScope(model, 'Image tint', files)?.scope ?? null, 'Image');
+});
+
+test('curation: a scope of several words is named in any case, a one-word scope only in its own', async () => {
+  const {learnScopes, inferScope} = await curation();
+  const devsupport = 'packages/react-native/ReactAndroid/src/main/java/com/facebook/react/devsupport';
+  const changelog = [
+    '## v0.88.0',
+    '### Fixed',
+    `- **Dev Server**: fix reconnect ([e](https://github.com/react/react-native/commit/${sha('e')}))`,
+    `- **Dev Server**: fix host ([f](https://github.com/react/react-native/commit/${sha('f')}))`,
+    historyChangelog,
+  ].join('\n');
+  const files = {...historyFiles, [sha('e')]: [`${devsupport}/DevServerHelper.kt`], [sha('f')]: [`${devsupport}/DevServerHelper.kt`]};
+  const model = learnScopes(changelog, s => files[s] ?? []);
+  // 0.89.1 shipped "Close stale packager connections when the dev server changes" unprefixed.
+  assert.equal(inferScope(model, 'Close stale packager connections when the dev server changes', [`${devsupport}/DevServerHelper.kt`])?.scope ?? null, 'Dev Server');
+  assert.equal(inferScope(model, 'the image loses its tint', ['packages/react-native/Libraries/Image/Other.js'])?.scope ?? null, null, '"image" is a plain word');
 });
 
 test('curation: the API check counts removed symbols, not edited lines', async () => {

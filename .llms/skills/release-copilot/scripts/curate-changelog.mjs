@@ -13,7 +13,7 @@
  * 4. A missing `**Scope**:` is added from the author's own label, or when the
  *    text names a scope the changelog uses and the commit's files sit where
  *    that scope's entries have lived. Against the crew's prefixes, trained
- *    without the series, that is right 85% of the time on 0.88.0 and 78% on
+ *    without the series, that is right 86% of the time on 0.88.0 and 79% on
  *    0.87.0. A label repeating the scope ("SwiftPM: SwiftPM: ...") is dropped.
  * 5. Paths that always mean one scope, or a scope dominating the files'
  *    history, are only suggested. They were right 45 to 67% of the time, too
@@ -107,12 +107,18 @@ function fileCandidates(model, files) {
   return out;
 }
 
-/** The most specific known scope the prose names, if any. */
+/**
+ * The most specific known scope the prose names, if any. A one-word scope must
+ * match its case, since Text, View, Image and Build are also plain words: matching
+ * them in any case cost 24 wrong prefixes across 0.86.0 to 0.89.0 for 39 right
+ * ones. A scope of several words cannot be a plain word, so "the dev server"
+ * names Dev Server.
+ */
 function textScope(model, prose) {
   const hits = [];
   for (const [s, n] of model.vocab) {
     if (n < 2 || s.length < 3) continue;
-    const re = new RegExp(`(?<![A-Za-z])\`?${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\`?(?![A-Za-z])`);
+    const re = new RegExp(`(?<![A-Za-z])\`?${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\`?(?![A-Za-z])`, s.includes(' ') ? 'i' : '');
     if (re.test(prose)) hits.push(s);
   }
   hits.sort((a, b) => b.length - a.length || model.vocab.get(b) - model.vocab.get(a));
@@ -204,7 +210,7 @@ function labelScope(model, prose) {
  * A scope to apply: the author's own label, or the text and the files
  * agreeing. Returns {scope, why} or null. Measured against the crew's own
  * prefixes (--evaluate, trained without the series): text and files agreeing
- * was right 85% of the time on 0.88.0 and 78% on 0.87.0.
+ * was right 86% of the time on 0.88.0 and 79% on 0.87.0.
  */
 export function inferScope(model, prose, files) {
   const label = labelScope(model, prose);

@@ -27,6 +27,9 @@
  * unless the notes on the release are exactly the section at --was, so a hand
  * edit made on the release is never overwritten. It keeps everything from the
  * first `---` on, saves the old body first and reads the release back.
+ *
+ * It stops when the section still has entries with no `**Scope**:` prefix and
+ * lists them. --allow-unprefixed writes them anyway.
  */
 
 import {execFile} from 'node:child_process';
@@ -55,6 +58,15 @@ export function changelogSection(changelog, version) {
   }
   const body = lines.slice(start + 1, end).join('\n').trim();
   return body || null;
+}
+
+/**
+ * Entries with no `**Scope**:` (or `**Scope:**`) prefix. 0.89.1's notes went
+ * out with 14, filled from the changelog PR before it was curated, and the PR
+ * itself landed with 8 of them.
+ */
+export function unprefixedEntries(section) {
+  return section.split('\n').filter(l => l.startsWith('- ') && !/^- \*\*.+?:?\*\*:?\s/.test(l));
 }
 
 // GitHub stores the six-character escape for NUL (backslash, u, 0000) as `\^@`,
@@ -131,7 +143,7 @@ async function main() {
   const republish = args.includes('--update-published');
   const was = args.includes('--was') ? args[args.indexOf('--was') + 1] : null;
   if (!version || !ref) {
-    console.error('usage: node scripts/fill-release-notes.mjs <version> [--ref <ref>] [--dry-run]');
+    console.error('usage: node scripts/fill-release-notes.mjs <version> [--ref <ref>] [--dry-run] [--allow-unprefixed]');
     process.exit(2);
   }
 
@@ -144,6 +156,13 @@ async function main() {
   const section = changelogSection(changelog, version);
   if (!section) {
     console.log(`CHANGELOG.md on ${ref} has no "## v${version}" section yet.${ref === 'main' ? ' Land the changelog first, or pass --ref changelog/v' + version + ' to use the open PR.' : ''}`);
+    process.exit(1);
+  }
+  const bare = unprefixedEntries(section);
+  if (bare.length && !args.includes('--allow-unprefixed')) {
+    console.log(`${bare.length} entries in the v${version} section on ${ref} have no **Scope**: prefix:`);
+    for (const l of bare) console.log(`  ${l.split(' ([')[0]}`);
+    console.log('Prefix them in CHANGELOG.md first. To write them as they are, for a release that cannot wait, pass --allow-unprefixed.');
     process.exit(1);
   }
 
